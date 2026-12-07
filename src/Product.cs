@@ -1,4 +1,4 @@
-﻿// The game this trainer is for. Metro 2033 Redux and Metro Last Light Redux ship the same metro.exe
+// The game this trainer is for. Metro 2033 Redux and Metro Last Light Redux ship the same metro.exe
 // since the November 2026 update, so the trainer tells them apart by the folder the game runs from.
 using System;
 using System.IO;
@@ -8,7 +8,7 @@ static class Product
 {
     public const string Game = "Metro Last Light Redux", Header = "METRO LAST LIGHT REDUX", Id = "MetroLastLightReduxTrainer";
     public const string SteamAppId = "287390", OtherSteamAppId = "286690";
-    public const string Version = "0.1", AssemblyVersion = "0.1.0.0";
+    public const string Version = "0.2", AssemblyVersion = "0.2.0.0";
     public const string AppName = Game + " Trainer";
 
     // A video only Last Light has, for copies that are not in a Steam library with a manifest.

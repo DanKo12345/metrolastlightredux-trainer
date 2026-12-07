@@ -86,10 +86,11 @@ static class Loc
         { "speed", new[] { "Fast movement", "Быстрое движение", "Швидкий рух", "快速移动" } },
         { "speed.sub", new[] { "Player speed multiplier", "Множитель скорости игрока", "Множник швидкості гравця", "玩家速度倍率" } },
         { "noclip", new[] { "Noclip flight", "Ноуклип (полёт)", "Ноуклип (політ)", "穿墙飞行" } },
-        { "noclip.sub", new[] { "Space up, Ctrl down, through walls", "Пробел вверх, Ctrl вниз, сквозь стены", "Пробіл вгору, Ctrl вниз, крізь стіни", "空格上升，Ctrl 下降，可穿墙" } },
+        { "noclip.sub", new[] { "Flies where you look, through walls", "Летит туда, куда смотришь, сквозь стены", "Летить туди, куди дивишся, крізь стіни", "朝视线方向飞行，可穿墙" } },
 
         { "multiplier", new[] { "Multiplier", "Множитель", "Множник", "倍率" } },
         { "sound", new[] { "Sound", "Звук", "Звук", "声音" } },
+        { "remember", new[] { "Remember enabled", "Запоминать включённое", "Пам'ятати ввімкнене", "记住已开启的功能" } },
         { "topmost", new[] { "Always on top", "Поверх окон", "Поверх вікон", "窗口置顶" } },
         { "pos.save", new[] { "Save position", "Сохранить позицию", "Зберегти позицію", "保存位置" } },
         { "pos.save.sub", new[] { "Remembers where you stand", "Запомнить место игрока", "Запам'ятати місце гравця", "记住玩家当前位置" } },

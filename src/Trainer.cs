@@ -169,7 +169,7 @@ static class Catalog
     // Filter time: subss xmm0, xmm9 takes this frame's use off [rsi+0x44c]; xmm2 is the drain multiplier.
     const string FilterDrainSig = "F3 44 0F 59 CA 44 0F 28 C0 F3 44 0F 5E 86 54 04 00 00 F3 41 0F 5C C1 F3 0F 11 AE B4 04 00 00 41 0F 28 C9 F3 0F 11 45 77 E8 ?? ?? ?? ??";
 
-    // The order is the index MainForm places the rows by.
+    // MainForm places the rows by key.
     public static List<Feature> Build()
     {
         return new List<Feature>
@@ -200,7 +200,6 @@ static class Catalog
             new Feature { Key = "air", Patches = new[] {
                 new Patch("C3 F3 0F 10 8B 00 0C 00 00 0F 57 C0 F3 0F 5C CE 0F 2F C8 F3 0F 11 8B 00 0C 00 00 73 1A C7 83 00 0C 00 00 00 00 00 00", 12, "90 90 90 90"),
                 new Patch("89 83 00 0C 00 00 EB 4E F3 0F 10 83 00 0C 00 00 F3 0F 5C C7 0F 2F C6 F3 0F 11 83 00 0C 00 00 73 16 48 8B 03", 16, "90 90 90 90") } },
-            // Last Light has no Volt Driver; the flashlight battery takes its row.
             new Feature { Key = "battery", Patches = new[] { new Patch(BatterySig, 32, "0F 1F 40 00") } },
             new Feature { Key = "freeze", Patches = new[] {
                 new Patch("48 8B 89 00 01 00 00 49 8B F8 48 85 C9 0F 84 ?? ?? ?? ?? 48 8B 01 FF 50 18 48 85 C0 0F 84 ?? ?? ?? ??", 13, "90 E9") } },
@@ -248,9 +247,13 @@ class Game : IDisposable
     const int NoClipCallOffset = 30, GodCheckLength = 11;
     const int CaveSize = 0x1000, CaveEnabled = 0, CaveSpeed = 4, CaveVertical = 8, CaveController = 0x10, CavePlayer = 0x18, CaveGodEnabled = 0x20;
     const int CaveTeleport = 0x24, CaveTarget = 0x28, CaveRapidScale = 0x38, CaveFilterLimit = 0x3C, FootOffset = 0x1A8;
-    const int CaveCodeOffset = 0x40, CaveGodOffset = 0x200, CaveNoReloadOffset = 0x300, CaveNoSpreadOffset = 0x380, CaveRapidOffset = 0x400, CaveFilterOffset = 0x480;
+    // The move cave comes last: with the camera-pitch flight it is the largest.
+    const int CaveGodOffset = 0x200, CaveNoReloadOffset = 0x300, CaveNoSpreadOffset = 0x380, CaveRapidOffset = 0x400, CaveFilterOffset = 0x480, CaveCodeOffset = 0x500;
     const long NearestCave = 0x100000, FarthestCave = 0x70000000, CaveStep = 0x10000;
     const float NoClipSpeedScale = 2f, NoClipVerticalSpeed = 6f, NoClipBoost = 3f;
+    // On the player: the heading (a horizontal unit vector, x at +0, z at +8) and the camera's view
+    // direction (a unit vector x, y, z; y is up, so +1 is straight up and -1 straight down).
+    const int HeadingOffset = 0xE0, ViewOffset = 0x1244;
     // Half the shot interval: twice the rate of fire.
     const float RapidFireScale = 0.5f;
     // Above this drain multiplier a scene is emptying the filter on purpose (5 where you first change one).
@@ -503,7 +506,9 @@ class Game : IDisposable
 
     // void cave(controller rcx, velocity* rdx, float dt xmm3), called with the player in rdi.
     // Falls through to the real move call unless noclip is enabled; otherwise adds velocity and
-    // vertical input to the capsule centre. A pending teleport puts the feet at the saved spot once.
+    // vertical input to the capsule centre. The part of the velocity along the camera's heading is
+    // tilted by the camera's pitch, so moving forward while looking down flies down. A pending
+    // teleport puts the feet at the saved spot once.
     byte[] BuildMoveCave(long cave)
     {
         Asm a = new Asm(cave + CaveCodeOffset);
@@ -519,15 +524,19 @@ class Game : IDisposable
         a.Rip("E9", moduleBase + moveRva, 0);                      // move: jmp original
         a.Hex("53 56 48 83 EC 58 48 89 CB 48 89 D6");              // fly: push rbx, rsi; rbx = controller, rsi = velocity
         a.Hex("F3 0F 11 5C 24 50");                                // keep dt
+        EmitLookVelocity(a);                                       // [rsp+0x20..0x28] = flight velocity x, y, z
         a.Hex("48 8B 8B C8 00 00 00 48 8B 01 FF 50 18");           // centre = px->getPosition()
         a.Hex("F3 0F 10 00 F3 0F 10 48 04 F3 0F 10 50 08");        // xmm0-2 = centre
-        a.Hex("F3 0F 10 5C 24 50 F3 0F 10 26");                    // xmm3 = dt, xmm4 = velocity.x
+        a.Hex("F3 0F 10 5C 24 50 F3 0F 10 64 24 20");              // xmm3 = dt, xmm4 = flight.x
         a.Rip("F3 0F 59 25", cave + CaveSpeed, 0);
-        a.Hex("F3 0F 59 E3 F3 0F 58 C4");                          // x += velocity.x * speed * dt
-        a.Rip("F3 0F 10 25", cave + CaveVertical, 0);
-        a.Hex("F3 0F 59 E3 F3 0F 58 CC F3 0F 10 66 08");           // y += vertical * dt
+        a.Hex("F3 0F 59 E3 F3 0F 58 C4");                          // x += flight.x * speed * dt
+        a.Hex("F3 0F 10 64 24 24");                                // xmm4 = flight.y
         a.Rip("F3 0F 59 25", cave + CaveSpeed, 0);
-        a.Hex("F3 0F 59 E3 F3 0F 58 D4");                          // z += velocity.z * speed * dt
+        a.Rip("F3 0F 58 25", cave + CaveVertical, 0);
+        a.Hex("F3 0F 59 E3 F3 0F 58 CC");                          // y += (flight.y * speed + vertical) * dt
+        a.Hex("F3 0F 10 64 24 28");                                // xmm4 = flight.z
+        a.Rip("F3 0F 59 25", cave + CaveSpeed, 0);
+        a.Hex("F3 0F 59 E3 F3 0F 58 D4");                          // z += flight.z * speed * dt
         a.Hex("F3 0F 11 44 24 40 F3 0F 11 4C 24 44 F3 0F 11 54 24 48");
         a.Hex("48 89 D9 48 8D 54 24 40 48 8B 03 FF 90 10 01 00 00"); // controller->setCentre(&position)
         a.Hex("48 83 C4 58 5E 5B C3");
@@ -564,6 +573,33 @@ class Game : IDisposable
         a.Rip("F6 05", moduleBase + flagsRva, 1); a.Hex("02");     // test byte [flags], 2
         a.Rip("E9", moduleBase + godCheckRva + GodCheckLength, 0); // jmp back
         return a.Bytes.ToArray();
+    }
+
+    // Writes the noclip flight velocity to [rsp+0x20], [rsp+0x24], [rsp+0x28] from the walk velocity at
+    // [rsi] (x at +0, z at +8). The forward speed s along the heading h is moved onto the view direction v:
+    // x += s * (v.x - h.x), z += s * (v.z - h.z), y = s * v.y. Sideways movement stays as it is.
+    // Uses xmm0-5 and rax only.
+    void EmitLookVelocity(Asm a)
+    {
+        a.Hex("F3 0F 10 06 F3 0F 10 56 08");                      // xmm0 = vx, xmm2 = vz
+        a.Hex("0F 57 C9 F3 0F 11 4C 24 24");                       // y = 0
+        if (gameRva >= 0)
+        {
+            a.Rip("48 8B 05", moduleBase + gameRva, 0);            // mov rax, [game]
+            a.Hex("48 85 C0"); int noGame = a.JumpFrom("0F 84");   // test rax, rax; je store
+            a.Hex("48 8B 40 38 48 85 C0"); int noPlayer = a.JumpFrom("0F 84"); // rax = player; je store
+            a.Hex("F3 0F 10 98"); a.Bytes.AddRange(BitConverter.GetBytes(HeadingOffset));     // xmm3 = h.x
+            a.Hex("F3 0F 10 A8"); a.Bytes.AddRange(BitConverter.GetBytes(HeadingOffset + 8)); // xmm5 = h.z
+            a.Hex("0F 28 E0 F3 0F 59 E3 0F 28 CA F3 0F 59 CD F3 0F 58 E1"); // xmm4 = s = vx*h.x + vz*h.z
+            a.Hex("F3 0F 10 88"); a.Bytes.AddRange(BitConverter.GetBytes(ViewOffset + 4));    // xmm1 = v.y
+            a.Hex("F3 0F 59 CC F3 0F 11 4C 24 24");                // y = s * v.y
+            a.Hex("F3 0F 10 88"); a.Bytes.AddRange(BitConverter.GetBytes(ViewOffset));        // xmm1 = v.x
+            a.Hex("F3 0F 5C CB F3 0F 59 CC F3 0F 58 C1");          // vx += s * (v.x - h.x)
+            a.Hex("F3 0F 10 88"); a.Bytes.AddRange(BitConverter.GetBytes(ViewOffset + 8));    // xmm1 = v.z
+            a.Hex("F3 0F 5C CD F3 0F 59 CC F3 0F 58 D1");          // vz += s * (v.z - h.z)
+            a.Land(noGame); a.Land(noPlayer);
+        }
+        a.Hex("F3 0F 11 44 24 20 F3 0F 11 54 24 28");              // store x, z
     }
 
     // Tests whether the weapon in r14 belongs to the player, using rax and rdx. Falls through when it
@@ -660,11 +696,18 @@ class Game : IDisposable
         WriteAbsolute(cave + CaveSpeed, BitConverter.GetBytes(NoClipSpeedScale));
         WriteAbsolute(cave + CaveRapidScale, BitConverter.GetBytes(RapidFireScale));
         WriteAbsolute(cave + CaveFilterLimit, BitConverter.GetBytes(FilterDrainLimit));
-        WriteAbsolute(cave + CaveCodeOffset, BuildMoveCave(cave));
-        WriteAbsolute(cave + CaveGodOffset, BuildGodCave(cave));
+        // Each piece of code must end before the next one starts.
+        WriteCaveCode(cave, CaveCodeOffset, CaveSize, BuildMoveCave(cave));
+        WriteCaveCode(cave, CaveGodOffset, CaveNoReloadOffset, BuildGodCave(cave));
         foreach (CodeHook hook in features.SelectMany(f => f.Hooks).Where(h => h.Rva >= 0))
-            WriteAbsolute(cave + CaveOffset(hook.Cave), BuildHookCave(hook, cave));
+            WriteCaveCode(cave, CaveOffset(hook.Cave), CaveOffset(hook.Cave) + 0x80, BuildHookCave(hook, cave));
         Native.FlushInstructionCache(handle, new IntPtr(cave), new IntPtr(CaveSize));
+    }
+
+    void WriteCaveCode(long cave, int start, int end, byte[] code)
+    {
+        if (start + code.Length > end) throw new InvalidOperationException("cave code at 0x" + start.ToString("X") + " is too long");
+        WriteAbsolute(cave + start, code);
     }
 
     // The game is paused for each hook write so no thread can run half-written code.
@@ -882,6 +925,13 @@ class SpeedSlider : Control
     public event EventHandler ValueChanged;
     public double Value { get { return value; } }
 
+    // Sets a remembered value without raising ValueChanged.
+    public void SetValue(double v)
+    {
+        value = Math.Max(Min, Math.Min(Max, Math.Round(v / Step) * Step));
+        Invalidate();
+    }
+
     public SpeedSlider()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -1000,6 +1050,9 @@ class MainForm : Form
     readonly ActionRow saveRow = new ActionRow();
     readonly ActionRow teleportRow = new ActionRow { Available = false };
     readonly ToggleRow topRow = new ToggleRow();
+    readonly ToggleRow rememberRow = new ToggleRow();
+    // Never switched on by themselves: they change how scripted scenes play out, or drop you through the floor.
+    static readonly HashSet<string> NotRestored = new HashSet<string> { "freeze", "noclip" };
     bool positionSaved;
     readonly LangBar langBar = new LangBar();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -1024,24 +1077,31 @@ class MainForm : Form
         MaximizeBox = false;
         DoubleBuffered = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(Theme.S(780), Theme.S(660));
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
         catch (Exception) { }
 
-        int left = 20, right = 398, column = 362, y = 84, title = 34, world = 406;
-        AddCard("section.survival", left, y, column, 310);
-        AddCard("section.weapons", right, y, column, 310);
+        string[] survival = { "god", "stealth", "medkits", "filters", "nomask", "battery" };
+        string[] weapons = { "ammo", "noreload", "norecoil", "rapid", "air", "money" };
+        int rows = Math.Max(survival.Length, weapons.Length), extra = (rows - 6) * 44;
+        int left = 20, right = 398, column = 362, y = 84, title = 34, world = 406 + extra, bottom = 592 + extra;
+        ClientSize = new Size(Theme.S(780), Theme.S(660 + extra));
+        AddCard("section.survival", left, y, column, 310 + extra);
+        AddCard("section.weapons", right, y, column, 310 + extra);
         AddCard("section.world", left, world, 740, 176);
 
-        int[] survival = { 0, 2, 3, 4, 5, 12 }, weapons = { 1, 6, 13, 14, 7, 8 };
         for (int i = 0; i < survival.Length; i++) Place(survival[i], left, y + title + i * 44, 44);
         for (int i = 0; i < weapons.Length; i++) Place(weapons[i], right, y + title + i * 44, 44);
-        Place(9, left, world + title, 44);
-        Place(10, right, world + title, 44);
-        Place(11, left, world + title + 44, 44);
+        Place("freeze", left, world + title, 44);
+        Place("speed", right, world + title, 44);
+        Place("noclip", left, world + title + 44, 44);
 
         slider.SetBounds(Theme.S(right + 6), Theme.S(world + title + 46), Theme.S(column - 12), Theme.S(34));
-        slider.ValueChanged += delegate { game.SpeedMultiplier = slider.Value; SyncGame(); };
+        slider.ValueChanged += delegate
+        {
+            game.SpeedMultiplier = slider.Value;
+            if (rememberRow.On) Preferences.Write("SpeedMultiplier", slider.Value.ToString(CultureInfo.InvariantCulture));
+            SyncGame();
+        };
         Controls.Add(slider);
 
         saveRow.SetBounds(Theme.S(left + 6), Theme.S(world + title + 88), Theme.S(350), Theme.S(44));
@@ -1053,7 +1113,7 @@ class MainForm : Form
         Controls.Add(saveRow);
         Controls.Add(teleportRow);
 
-        topRow.SetBounds(Theme.S(130), Theme.S(592), Theme.S(170), Theme.S(32));
+        topRow.SetBounds(Theme.S(124), Theme.S(bottom), Theme.S(160), Theme.S(32));
         topRow.BackColor = Theme.Back;
         topRow.On = Preferences.Read("TopMost") == "1";
         topRow.SnapAnimation();
@@ -1066,7 +1126,7 @@ class MainForm : Form
         };
         Controls.Add(topRow);
 
-        soundRow.SetBounds(Theme.S(20), Theme.S(592), Theme.S(100), Theme.S(32));
+        soundRow.SetBounds(Theme.S(20), Theme.S(bottom), Theme.S(98), Theme.S(32));
         soundRow.BackColor = Theme.Back;
         soundRow.On = Preferences.Read("Sound") != "0";
         soundRow.SnapAnimation();
@@ -1079,7 +1139,25 @@ class MainForm : Form
         };
         Controls.Add(soundRow);
 
-        disableAll.SetBounds(Theme.S(310), Theme.S(592), Theme.S(450), Theme.S(32));
+        rememberRow.SetBounds(Theme.S(290), Theme.S(bottom), Theme.S(230), Theme.S(32));
+        rememberRow.BackColor = Theme.Back;
+        rememberRow.On = Preferences.Read("Remember") == "1";
+        rememberRow.SnapAnimation();
+        rememberRow.Toggled += delegate
+        {
+            Preferences.Write("Remember", rememberRow.On ? "1" : "0");
+            SaveEnabled();
+            sounds.Play(rememberRow.On);
+        };
+        Controls.Add(rememberRow);
+        double speed;
+        if (rememberRow.On && double.TryParse(Preferences.Read("SpeedMultiplier"), NumberStyles.Float, CultureInfo.InvariantCulture, out speed))
+        {
+            slider.SetValue(speed);
+            game.SpeedMultiplier = slider.Value;
+        }
+
+        disableAll.SetBounds(Theme.S(526), Theme.S(bottom), Theme.S(234), Theme.S(32));
         disableAll.Click += delegate { DisableAll(); };
         Controls.Add(disableAll);
 
@@ -1273,9 +1351,9 @@ class MainForm : Form
         cards.Add(Tuple.Create(key, new Rectangle(Theme.S(x), Theme.S(y), Theme.S(width), Theme.S(height))));
     }
 
-    void Place(int index, int cardX, int y, int height)
+    void Place(string key, int cardX, int y, int height)
     {
-        Feature feature = features[index];
+        Feature feature = features.Find(f => f.Key == key);
         feature.Row = new ToggleRow();
         feature.Row.HotkeyClicked += delegate { StartCapture(feature.Key); };
         feature.Row.SetBounds(Theme.S(cardX + 6), Theme.S(y), Theme.S(350), Theme.S(height));
@@ -1299,6 +1377,7 @@ class MainForm : Form
         soundRow.SetText(Loc.T("sound"), null, null);
         RefreshHotkeyLabels();
         topRow.SetText(Loc.T("topmost"), null, null);
+        rememberRow.SetText(Loc.T("remember"), null, null);
         disableAll.Invalidate();
         UpdatePositionRows();
         slider.Invalidate();
@@ -1310,6 +1389,30 @@ class MainForm : Form
         feature.On = feature.Row.On;
         sounds.Play(feature.On);
         SyncGame();
+        SaveEnabled();
+    }
+
+    // With "Remember enabled" on, the features switched on are kept in HKCU and switched on again the
+    // next time the trainer connects to the game.
+    void SaveEnabled()
+    {
+        if (!rememberRow.On) return;
+        Preferences.Write("Enabled", string.Join(",", features.Where(f => f.On).Select(f => f.Key)));
+        Preferences.Write("SpeedMultiplier", slider.Value.ToString(CultureInfo.InvariantCulture));
+    }
+
+    void RestoreEnabled()
+    {
+        bool any = false;
+        foreach (string key in (Preferences.Read("Enabled") ?? "").Split(','))
+        {
+            Feature f = features.FirstOrDefault(x => x.Key == key);
+            if (f == null || f.On || !f.Available || NotRestored.Contains(key)) continue;
+            f.On = true;
+            f.Row.On = true;
+            any = true;
+        }
+        if (any) sounds.Play(true);
     }
 
     void DisableAll()
@@ -1323,6 +1426,7 @@ class MainForm : Form
         }
         if (any) sounds.Play(false);
         SyncGame();
+        SaveEnabled();
     }
 
     void SetStatus(string key, Color color, params object[] args)
@@ -1350,6 +1454,7 @@ class MainForm : Form
                     return;
                 }
                 foreach (Feature f in features) f.Row.Available = f.Available;
+                if (rememberRow.On) RestoreEnabled();
             }
             game.Sync();
             SetStatus("status.connected", Theme.Good, features.Count(f => f.Available), features.Count);
@@ -1400,7 +1505,7 @@ class MainForm : Form
         }
 
         Size hintSize = TextRenderer.MeasureText(Loc.T("hint"), Theme.SubFont, Size.Empty, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, Loc.T("hint"), Theme.SubFont, new Point(Theme.S(20), Theme.S(634)), Theme.Faint, Theme.Back, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, Loc.T("hint"), Theme.SubFont, new Point(Theme.S(20), ClientSize.Height - Theme.S(26)), Theme.Faint, Theme.Back, TextFormatFlags.NoPadding);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1424,7 +1529,7 @@ class MainForm : Form
     // Renders the window with a few switches on, for checking the layout.
     public void SavePreview(string path)
     {
-        foreach (int i in new[] { 0, 1, 4, 10, 11 }) { features[i].Row.On = true; features[i].Row.SnapAnimation(); }
+        foreach (Feature f in features.Where(f => new[] { "god", "ammo", "filters", "speed", "noclip" }.Contains(f.Key))) { f.Row.On = true; f.Row.SnapAnimation(); }
         SetStatus("status.connected", Theme.Good, features.Count, features.Count);
         using (Bitmap bitmap = new Bitmap(Width, Height))
         {
