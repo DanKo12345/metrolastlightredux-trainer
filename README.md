@@ -19,6 +19,8 @@ Every firearm fires through one shared shot routine. No reload sends the step th
 
 The gas mask filter loses frame time times a drain multiplier, which the game keeps at 1. Some story scenes raise it to empty the filter on purpose and lock the player's hands until the filter is changed, so infinite filters only stops the drain while the multiplier is normal and lets those scenes run as written. Spare filters are not used up either way.
 
+Noclip moves the player's capsule directly instead of through the physics, so nothing collides. Moving forward or back follows the camera: the part of the walk velocity along the player's heading is turned onto the camera's view direction, so looking down and moving forward flies down. Moving sideways stays level, and Space and Ctrl still move straight up and down.
+
 Weapons fire while their cooldown is not above zero, and every shot adds the weapon's shot interval to it. Rapid fire halves that interval for the player's weapon, so automatic weapons fire twice as fast and the others are ready for the next shot sooner.
 
 To keep the game from running half-written code, the process is paused for a few microseconds while code is patched (`NtSuspendProcess`).
@@ -27,7 +29,9 @@ The Windows APIs it uses on the game process are `OpenProcess`, `ReadProcessMemo
 
 The installer (`src/Setup.cs`) embeds the trainer, copies it to a folder the user picks (by default `%LOCALAPPDATA%\Programs\Metro Last Light Redux Trainer`), creates shortcuts and registers an uninstall entry under `HKCU`. No administrator rights are needed. To uninstall, `Uninstall.exe` copies itself to `%TEMP%` so it can remove the install folder, then deletes that copy.
 
-Settings (language, sound, always on top, hotkeys) are stored in `HKCU\Software\MetroLastLightReduxTrainer`.
+With "Remember enabled" on, the trainer keeps the list of features that are on (and the speed multiplier) and switches them on again the next time it connects to the game. Freeze and noclip are never switched on by themselves, because they change how scripted scenes play out.
+
+Settings (language, sound, always on top, remembered features, hotkeys) are stored in `HKCU\Software\MetroLastLightReduxTrainer`.
 
 ## Building
 
